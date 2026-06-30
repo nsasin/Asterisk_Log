@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<title>Asterisk Log Viewer / SIP Flow</title>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#161b22; --panel2:#1c2330; --border:#2b3340;
+    --text:#e6edf3; --muted:#8b949e; --accent:#58a6ff; --ok:#3fb950;
+    --warn:#d29922; --err:#f85149; --chip:#21262d;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:14px;}
+  header{padding:10px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:12px;flex-wrap:wrap;}
+  header h1{font-size:16px;margin:0;font-weight:600;}
+  header .sub{color:var(--muted);font-size:12px;}
+  .layout{display:flex;height:calc(100vh - 58px);}
+  .left{width:38%;min-width:340px;border-right:1px solid var(--border);display:flex;flex-direction:column;}
+  .right{flex:1;display:flex;flex-direction:column;overflow:hidden;}
+
+  textarea{flex:1;width:100%;background:var(--panel);color:var(--text);border:none;
+    border-bottom:1px solid var(--border);padding:10px;font-family:ui-monospace,Menlo,Consolas,monospace;
+    font-size:12px;resize:none;outline:none;}
+  .toolbar{padding:8px 10px;background:var(--panel);display:flex;gap:8px;border-bottom:1px solid var(--border);flex-wrap:wrap;}
+  button{background:var(--chip);color:var(--text);border:1px solid var(--border);border-radius:6px;
+    padding:6px 10px;font-size:12px;cursor:pointer;}
+  button:hover{border-color:var(--accent);}
+  button.primary{background:var(--accent);color:#06121f;border-color:var(--accent);font-weight:600;}
+
+  .stats{display:flex;gap:8px;padding:10px;border-bottom:1px solid var(--border);flex-wrap:wrap;background:var(--panel2);}
+  .stat{background:var(--chip);border:1px solid var(--border);border-radius:8px;padding:6px 10px;min-width:90px;}
+  .stat .n{font-size:18px;font-weight:700;}
+  .stat .l{font-size:11px;color:var(--muted);}
+  .stat.err .n{color:var(--err);}
+  .stat.ok .n{color:var(--ok);}
+  .stat.warn .n{color:var(--warn);}
+
+  .searchbar{padding:8px 10px;border-bottom:1px solid var(--border);display:flex;gap:6px;flex-wrap:wrap;background:var(--panel2);}
+  .searchbar input[type=text]{flex:1;min-width:160px;background:var(--bg);border:1px solid var(--border);
+    color:var(--text);border-radius:6px;padding:7px 9px;font-size:13px;outline:none;}
+  .filterchip{font-size:11px;padding:5px 9px;border-radius:14px;border:1px solid var(--border);
+    background:var(--chip);cursor:pointer;color:var(--muted);}
+  .filterchip.active{background:var(--accent);color:#06121f;border-color:var(--accent);font-weight:600;}
+
+  .calllist{flex:1;overflow-y:auto;}
+  .callrow{padding:9px 12px;border-bottom:1px solid var(--border);cursor:pointer;}
+  .callrow:hover{background:var(--panel2);}
+  .callrow.sel{background:#1f2a3d;border-left:3px solid var(--accent);}
+  .callrow .top{display:flex;justify-content:space-between;font-size:12.5px;}
+  .callrow .nums{font-weight:600;}
+  .callrow .ctx{color:var(--muted);font-size:11px;margin-top:2px;}
+  .badge{font-size:10px;padding:2px 7px;border-radius:10px;font-weight:700;white-space:nowrap;}
+  .b-ok{background:#15331f;color:var(--ok);}
+  .b-err{background:#3a1414;color:var(--err);}
+  .b-warn{background:#3a2c0f;color:var(--warn);}
+  .b-info{background:#13263a;color:var(--accent);}
+
+  .detail{flex:1;overflow-y:auto;padding:16px 20px;}
+  .empty{color:var(--muted);padding:40px;text-align:center;}
+  .reason{display:inline-block;margin:8px 0;padding:8px 12px;border-radius:8px;font-weight:600;font-size:13px;}
+  .reason.err{background:#3a1414;color:#ff9a93;border:1px solid #5c1f1f;}
+  .reason.warn{background:#3a2c0f;color:#ffce6b;border:1px solid #5c4413;}
+  .reason.ok{background:#15331f;color:#7ee787;border:1px solid #224d2c;}
+
+  .flow{margin-top:14px;}
+  .step{display:flex;gap:10px;padding:6px 0;border-left:2px solid var(--border);margin-left:7px;padding-left:14px;position:relative;}
+  .step::before{content:"";position:absolute;left:-6px;top:11px;width:9px;height:9px;border-radius:50%;background:var(--border);}
+  .step.hl::before{background:var(--accent);}
+  .step.fail::before{background:var(--err);}
+  .step.ok::before{background:var(--ok);}
+  .step .t{color:var(--muted);font-size:11px;min-width:64px;}
+  .step .ctxline{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;}
+  .step .app{color:var(--accent);}
+  .step .args{color:var(--text);opacity:.9;}
+
+  .rawline{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;color:#9aa7b4;
+    border-left:2px solid var(--border);margin-left:7px;padding:3px 0 3px 14px;}
+  .rawline.fail{color:#ff9a93;border-left-color:var(--err);}
+  .rawline.warn{color:#ffce6b;border-left-color:var(--warn);}
+
+  .tabs{display:flex;gap:6px;margin-bottom:4px;}
+  .tab{font-size:12px;padding:6px 12px;border-radius:6px 6px 0 0;border:1px solid var(--border);
+    border-bottom:none;background:var(--chip);color:var(--muted);cursor:pointer;}
+  .tab.active{background:var(--panel2);color:var(--text);font-weight:600;}
+  .diagramWrap{background:var(--panel2);border:1px solid var(--border);border-radius:0 8px 8px 8px;
+    padding:14px;overflow-x:auto;}
+  .laneLabel{font-size:11px;fill:var(--muted);}
+  .msgLabel{font-size:11px;fill:var(--text);}
+  .msgLabel.err{fill:#ff9a93;font-weight:600;}
+  .msgLabel.ok{fill:#7ee787;font-weight:600;}
+  .msgLabel.warn{fill:#ffce6b;}
+
+  h3{font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin:18px 0 8px;}
+  .kv{display:grid;grid-template-columns:120px 1fr;gap:4px 10px;font-size:12.5px;}
+  .kv div.k{color:var(--muted);}
+  mark{background:#664d03;color:#ffe39a;padding:0 2px;border-radius:2px;}
+  ::-webkit-scrollbar{width:9px;height:9px;}
+  ::-webkit-scrollbar-thumb{background:#30363d;border-radius:5px;}
+</style>
+</head>
+<body>
+
+<header>
+  <img src="data:image/png;base64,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AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/z97cEACAAAAIOj/63YEKgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAwFwCDABu5IdKtvYiqAAAAABJRU5ErkJggg==" alt="STARNET" style="height:38px;width:38px;object-fit:contain;flex-shrink:0;">
+  <div style="display:flex;flex-direction:column;line-height:1.25;">
+    <div style="display:flex;align-items:baseline;gap:8px;">
+      <h1 style="margin:0;">Asterisk Log Viewer</h1>
+    </div>
+    <span class="sub">wklej log z konsoli CLI (SSH) lub plik logu — wykrywa rejestracje, próby połączeń, flow SIP i przyczyny niepowodzeń · narzędzie by Norbert</span>
+  </div>
+</header>
+
+<div class="layout">
+  <div class="left">
+    <textarea id="logInput" placeholder="Wklej tutaj treść loga Asterisk (np. wynik 'asterisk -rvvv' albo plik full/messages)..."></textarea>
+    <div class="toolbar">
+      <button class="primary" onclick="parseLog()">▶ Analizuj</button>
+      <button onclick="loadSample()">Wczytaj przykład</button>
+      <button onclick="clearAll()">Wyczyść</button>
+      <label style="font-size:11px;color:var(--muted);display:flex;align-items:center;gap:6px;margin-left:auto;">
+        <input type="file" id="fileInput" accept=".txt,.log" style="display:none" onchange="loadFile(event)">
+        <button onclick="document.getElementById('fileInput').click()">📂 Wczytaj plik</button>
+      </label>
+    </div>
+    <div class="stats" id="stats"></div>
+    <div class="searchbar">
+      <input type="text" id="search" placeholder="Szukaj: numer, kanał, kontekst, słowo kluczowe..." oninput="renderList()">
+    </div>
+    <div class="searchbar" id="filters" style="padding-top:0;border-top:none;"></div>
+    <div class="calllist" id="callList"></div>
+  </div>
+  <div class="right">
+    <div class="detail" id="detail"><div class="empty">Wklej log i kliknij „Analizuj”, potem wybierz połączenie z listy po lewej, aby zobaczyć SIP flow.</div></div>
+  </div>
+</div>
+
+<script>
+let calls = []; // {id, channel, callerNum, calledNum, contexts:[ctx...], events:[{type,text,...}], status, reasons:[], rawLines:[]}
+let regFails = [];
+let activeFilter = 'all';
+let selectedId = null;
+let viewMode = 'diagram'; // 'diagram' | 'list'
+
+function loadSample(){
+  document.getElementById('logInput').value = SAMPLE_LOG;
+}
+function clearAll(){
+  document.getElementById('logInput').value='';
+  calls=[];regFails=[];selectedId=null;
+  document.getElementById('callList').innerHTML='';
+  document.getElementById('stats').innerHTML='';
+  document.getElementById('filters').innerHTML='';
+  document.getElementById('detail').innerHTML='<div class="empty">Wklej log i kliknij „Analizuj”.</div>';
+}
+function loadFile(ev){
+  const f = ev.target.files[0];
+  if(!f) return;
+  const r = new FileReader();
+  r.onload = e => { document.getElementById('logInput').value = e.target.result; };
+  r.readAsText(f);
+}
+
+// --- core channel-id extraction ---
+function extractChannel(line){
+  let m = line.match(/SIP\/[A-Za-z0-9_.\-]+/);
+  return m ? m[0] : null;
+}
+
+function ensureCall(channel){
+  let c = calls.find(c=>c.channel===channel);
+  if(!c){
+    c = {channel, contexts:[], events:[], rawLines:[], callerNum:null, calledNum:null,
+         status:'unknown', reasons:[], pbx:null, accountcode:null, monitorFile:null};
+    calls.push(c);
+  }
+  return c;
+}
+
+function parseLog(){
+  const text = document.getElementById('logInput').value;
+  if(!text.trim()){ alert('Wklej najpierw treść logu.'); return; }
+  calls = [];
+  regFails = [];
+  selectedId = null;
+
+  const lines = text.split('\n');
+
+  lines.forEach((raw,idx)=>{
+    const line = raw.trim();
+    if(!line) return;
+
+    // Registration failures
+    let mReg = line.match(/Registration from\s+'"?([^"<]+)"?\s*<sip:([^>@]+)@?([^>]*)>'\s+failed for\s+'([^']+)'\s*-\s*(.+)/);
+    if(mReg){
+      regFails.push({
+        line: idx, raw: line,
+        from: mReg[1], aor: mReg[2], src: mReg[4], reason: mReg[5]
+      });
+      return;
+    }
+    let mNoEndpoint = line.match(/No matching endpoint found/i);
+    let mAclFail = line.match(/Device does not match ACL/i);
+    let mStaleNonce = line.match(/stale nonce/i);
+
+    // Executing line: -- Executing [exten@context:prio] App("Channel", "args") in new stack
+    let mExec = line.match(/Executing \[([^@]+)@([^:]+):(\d+)\]\s+(\w+)\("([^"]*)",\s*"?(.*?)"?\)\s+in new stack/);
+    if(mExec){
+      const [, exten, context, prio, app, chan, args] = mExec;
+      const channel = chan || extractChannel(line);
+      if(!channel) return;
+      const c = ensureCall(channel);
+      c.contexts.push(context);
+      let isFail = /No matching endpoint|fraud|FraudBlock=.+\S/i.test(line) && app==='Set' && /FraudBlock=/.test(args) && args.replace('FraudBlock=','').trim()!=='';
+      c.events.push({type:'exec', exten, context, prio:+prio, app, args, raw: line});
+
+      // capture caller/called numbers
+      let mCpa = args.match(/CPA=(\+?\d+)/);
+      if(mCpa) c.callerNum = mCpa[1];
+      let mCpb = args.match(/CPB=(\+?\d+)/);
+      if(mCpb) c.calledNum = mCpb[1];
+      let mPbx = args.match(/PBX=([\w\-_]+)/);
+      if(mPbx) c.pbx = mPbx[1];
+      let mAcc = args.match(/accountcode\)=([\w\-_]+)/);
+      if(mAcc) c.accountcode = mAcc[1];
+      let mMon = args.match(/MONITOR_FILENAME=([^\s")]+)/);
+      if(mMon) c.monitorFile = mMon[1];
+      if(/buildid\)=(\w+)/.test(args)){
+        let mb = args.match(/buildid\)=(\w+)/);
+        c.events.push({type:'flag', text:'CDR buildid oznaczony jako: '+mb[1]});
+        c.reasons.push({level:'warn', text:'Połączenie oznaczone w CDR jako "'+mb[1]+'" (dyskryminacja/odrzucenie)'});
+      }
+      if(/discrimination/i.test(context)){
+        c.reasons.push({level:'warn', text:'Trasowane do kontekstu dyskryminacji: '+context});
+      }
+      if(app==='Dial'){
+        c.events.push({type:'dial', target: chan, raw: line});
+      }
+      return;
+    }
+
+    // Goto lines
+    let mGoto = line.match(/Goto \(([^,]+),([^,]+),(\d+)\)/);
+    if(mGoto){
+      // attach to most recently touched call (best effort) using channel from prior exec on same line block
+      return;
+    }
+
+    // Called / answered / bridge / hangup
+    let mCalled = line.match(/Called (SIP\/[\w\-.]+)/);
+    if(mCalled){
+      const callee = mCalled[1];
+      // associate with last active call referencing the dialing channel mentioned in same chunk
+      let target = calls[calls.length-1];
+      if(target){ target.events.push({type:'info', text:'Wywołano: '+callee, raw: line}); target.calleeChannel = callee; }
+      return;
+    }
+    let mAnswered = line.match(/([\w\/\-.]+) answered ([\w\/\-.]+)/);
+    if(mAnswered){
+      const callerChan = mAnswered[2];
+      const c = calls.find(c=>c.channel===callerChan);
+      if(c){ c.status='answered'; c.events.push({type:'ok', text:'Połączenie odebrane przez '+mAnswered[1], raw: line}); }
+      return;
+    }
+    let mNoAnswer = line.match(/Dial.*NOANSWER|Everyone is busy\/congested|Got SIP response \d+.*"(.+)"/i);
+    if(/NOANSWER/i.test(line) || /CONGESTION/i.test(line) || /Everyone is busy/i.test(line)){
+      let target = calls[calls.length-1];
+      if(target){ target.status='failed'; target.reasons.push({level:'err', text: line}); }
+      return;
+    }
+    let mHangup = line.match(/Hungup '([\w\/\-.]+)'/);
+    if(mHangup){
+      const c = calls.find(c=>c.channel===mHangup[1]);
+      if(c && c.status==='unknown'){ c.status='ended'; }
+      return;
+    }
+    let mBridge = line.match(/Channel ([\w\/\-.]+) joined 'simple_bridge'/);
+    if(mBridge){
+      const c = calls.find(c=>c.channel===mBridge[1]);
+      if(c){ c.status='answered'; c.events.push({type:'ok', text:'Dołączono do mostka (bridge)', raw: line}); }
+      return;
+    }
+  });
+
+  // second pass: attach global failures (No matching endpoint / ACL / stale nonce) as standalone "registration/security events"
+  lines.forEach((raw,idx)=>{
+    const line = raw.trim();
+    if(/No matching endpoint found/i.test(line) || /Device does not match ACL/i.test(line) || /stale nonce/i.test(line)){
+      let level = 'warn';
+      if(/No matching endpoint/i.test(line)) level='err';
+      regFails.push({line: idx, raw: line, reason: line, security:true, level});
+    }
+  });
+
+  // finalize status defaults
+  calls.forEach(c=>{
+    if(c.status==='unknown'){
+      if(c.reasons.some(r=>r.level==='err')) c.status='failed';
+      else if(c.events.some(e=>e.type==='ok')) c.status='answered';
+      else c.status='in_progress';
+    }
+  });
+
+  renderStats();
+  renderFilters();
+  renderList();
+}
+
+function renderStats(){
+  const total = calls.length;
+  const answered = calls.filter(c=>c.status==='answered').length;
+  const failed = calls.filter(c=>c.status==='failed').length;
+  const discriminated = calls.filter(c=>c.reasons.some(r=>/dyskrymina|discrimination/i.test(r.text))).length;
+  const security = regFails.length;
+  document.getElementById('stats').innerHTML = `
+    <div class="stat"><div class="n">${total}</div><div class="l">Połączeń / kanałów</div></div>
+    <div class="stat ok"><div class="n">${answered}</div><div class="l">Odebrane</div></div>
+    <div class="stat err"><div class="n">${failed}</div><div class="l">Nieudane</div></div>
+    <div class="stat warn"><div class="n">${discriminated}</div><div class="l">Dyskryminacja/DNO</div></div>
+    <div class="stat warn"><div class="n">${security}</div><div class="l">Zdarzenia bezp./rejestracji</div></div>
+  `;
+}
+
+function renderFilters(){
+  const filters = [
+    {k:'all', l:'Wszystkie'},
+    {k:'failed', l:'Nieudane'},
+    {k:'answered', l:'Odebrane'},
+    {k:'discrimination', l:'Dyskryminacja/DNO'},
+    {k:'security', l:'Bezpieczeństwo/rejestracje'},
+  ];
+  document.getElementById('filters').innerHTML = filters.map(f=>
+    `<span class="filterchip ${activeFilter===f.k?'active':''}" onclick="setFilter('${f.k}')">${f.l}</span>`
+  ).join('');
+}
+function setFilter(k){ activeFilter=k; renderFilters(); renderList(); }
+
+function matchesFilter(c){
+  if(activeFilter==='all') return true;
+  if(activeFilter==='failed') return c.status==='failed';
+  if(activeFilter==='answered') return c.status==='answered';
+  if(activeFilter==='discrimination') return c.reasons.some(r=>/dyskrymina|discrimination|dno/i.test(r.text));
+  return true;
+}
+
+function renderList(){
+  const q = (document.getElementById('search').value||'').toLowerCase();
+  const list = document.getElementById('callList');
+  let html = '';
+
+  if(activeFilter==='security'){
+    const filtered = regFails.filter(r=> !q || r.raw.toLowerCase().includes(q));
+    if(filtered.length===0) html += '<div class="empty">Brak zdarzeń pasujących do filtra.</div>';
+    filtered.forEach((r,i)=>{
+      const badge = r.level==='err' ? '<span class="badge b-err">BŁĄD</span>' : '<span class="badge b-warn">OSTRZEŻENIE</span>';
+      html += `<div class="callrow ${selectedId==='sec-'+i?'sel':''}" onclick="selectSecurity(${i})">
+        <div class="top"><span class="nums">${r.from||'Zdarzenie SIP'}</span>${badge}</div>
+        <div class="ctx">${escapeHtml(r.reason).slice(0,90)}</div>
+      </div>`;
+    });
+    list.innerHTML = html;
+    return;
+  }
+
+  const filtered = calls.filter(c=>{
+    if(!matchesFilter(c)) return false;
+    if(!q) return true;
+    const hay = [c.channel,c.callerNum,c.calledNum,c.pbx,c.accountcode, ...c.contexts].join(' ').toLowerCase();
+    return hay.includes(q);
+  });
+
+  if(filtered.length===0){ list.innerHTML = '<div class="empty">Brak połączeń pasujących do filtra/wyszukiwania.</div>'; return; }
+
+  filtered.forEach(c=>{
+    let badge = '<span class="badge b-info">W TOKU</span>';
+    if(c.status==='answered') badge = '<span class="badge b-ok">ODEBRANE</span>';
+    if(c.status==='failed') badge = '<span class="badge b-err">NIEUDANE</span>';
+    if(c.status==='ended') badge = '<span class="badge b-info">ZAKOŃCZONE</span>';
+    const nums = (c.callerNum||'?') + ' → ' + (c.calledNum||'?');
+    const lastCtx = c.contexts[c.contexts.length-1] || '';
+    html += `<div class="callrow ${selectedId===c.channel?'sel':''}" onclick="selectCall('${c.channel.replace(/'/g,"\\'")}')">
+      <div class="top"><span class="nums">${escapeHtml(nums)}</span>${badge}</div>
+      <div class="ctx">${escapeHtml(c.channel)} · ${escapeHtml(lastCtx)}${c.pbx?(' · '+escapeHtml(c.pbx)):''}</div>
+    </div>`;
+  });
+  list.innerHTML = html;
+}
+
+function selectSecurity(i){
+  selectedId = 'sec-'+i;
+  renderList();
+  const r = regFails[i];
+  let level = r.level || (/ACL|failed/i.test(r.reason)?'err':'warn');
+  document.getElementById('detail').innerHTML = `
+    <h3>Zdarzenie bezpieczeństwa / rejestracji</h3>
+    <div class="reason ${level}">${escapeHtml(r.reason)}</div>
+    <div class="kv">
+      ${r.from?`<div class="k">Nadawca</div><div>${escapeHtml(r.from)}</div>`:''}
+      ${r.aor?`<div class="k">AOR / konto</div><div>${escapeHtml(r.aor)}</div>`:''}
+      ${r.src?`<div class="k">Źródło (IP:port)</div><div>${escapeHtml(r.src)}</div>`:''}
+    </div>
+    <h3>Linia oryginalna</h3>
+    <div class="rawline ${level==='err'?'fail':'warn'}">${escapeHtml(r.raw)}</div>
+    <h3>Sugerowana przyczyna</h3>
+    <div style="color:var(--muted);font-size:13px;line-height:1.5;max-width:640px;">
+      ${suggestSecurityCause(r.reason)}
+    </div>
+  `;
+}
+
+function suggestSecurityCause(reason){
+  if(/ACL/i.test(reason)) return 'Urządzenie/IP nie pasuje do listy dostępu (ACL) zdefiniowanej dla danego peer/endpointu SIP. Sprawdź wpis "deny"/"permit" w konfiguracji konta oraz czy IP klienta nie zmieniło się (np. NAT operatora).';
+  if(/No matching endpoint/i.test(reason)) return 'Ruch SIP trafia do instancji, w której nie ma zdefiniowanego pasującego endpointu/peera (możliwe że dociera do Asteriska zamiast bezpośrednio do PBX docelowego, np. Yeastar). Zweryfikuj routing/NAT oraz czy numer/User-Agent występuje w konfiguracji chan_sip / PJSIP.';
+  if(/stale nonce/i.test(reason)) return 'Klient użył przeterminowanego nonce przy autoryzacji (typowe po dłuższej przerwie w rejestracji lub przy reREGISTER). Zwykle nieszkodliwe — klient ponowi rejestrację z nowym nonce automatycznie.';
+  return 'Sprawdź pełny kontekst linii w logu dla dodatkowych szczegółów.';
+}
+
+function selectCall(channel){
+  selectedId = channel;
+  renderList();
+  renderCallDetail();
+}
+
+function setViewMode(m){
+  viewMode = m;
+  renderCallDetail();
+}
+
+function renderCallDetail(){
+  const c = calls.find(c=>c.channel===selectedId);
+  if(!c) return;
+
+  let statusReason = '';
+  if(c.status==='failed'){
+    const r = c.reasons.find(r=>r.level==='err') || {text:'Połączenie zakończone niepowodzeniem.'};
+    statusReason = `<div class="reason err">❌ ${escapeHtml(r.text)}</div>`;
+  } else if(c.status==='answered'){
+    statusReason = `<div class="reason ok">✅ Połączenie zostało odebrane</div>`;
+  } else if(c.reasons.some(r=>r.level==='warn')){
+    statusReason = c.reasons.filter(r=>r.level==='warn').map(r=>`<div class="reason warn">⚠ ${escapeHtml(r.text)}</div>`).join('');
+  }
+
+  const tabs = `<div class="tabs">
+    <div class="tab ${viewMode==='diagram'?'active':''}" onclick="setViewMode('diagram')">📊 Graficzny SIP flow</div>
+    <div class="tab ${viewMode==='list'?'active':''}" onclick="setViewMode('list')">📋 Lista kroków</div>
+  </div>`;
+
+  let bodyHtml;
+  if(viewMode==='diagram'){
+    bodyHtml = `<div class="diagramWrap">${buildSipDiagram(c)}</div>`;
+  } else {
+    let flowHtml = c.events.map(e=>{
+      if(e.type==='exec'){
+        const cls = (e.app==='Dial') ? 'hl' : (/Set/.test(e.app)&&/FraudBlock=\S/.test(e.args)?'fail':'');
+        return `<div class="step ${cls}">
+          <div class="t">[${e.context}:${e.prio}]</div>
+          <div class="ctxline"><span class="app">${e.app}</span>(<span class="args">${escapeHtml(e.args)}</span>)</div>
+        </div>`;
+      }
+      if(e.type==='dial') return `<div class="step hl"><div class="t">DIAL</div><div class="ctxline">Wybieranie → ${escapeHtml(e.target||'')}</div></div>`;
+      if(e.type==='ok') return `<div class="step ok"><div class="t">OK</div><div class="ctxline">${escapeHtml(e.text)}</div></div>`;
+      if(e.type==='flag') return `<div class="step warn"><div class="t">CDR</div><div class="ctxline">${escapeHtml(e.text)}</div></div>`;
+      if(e.type==='info') return `<div class="step"><div class="t">INFO</div><div class="ctxline">${escapeHtml(e.text)}</div></div>`;
+      return '';
+    }).join('');
+    bodyHtml = `<div class="flow">${flowHtml || '<div class="empty">Brak zarejestrowanych kroków dialplanu dla tego kanału.</div>'}</div>`;
+  }
+
+  document.getElementById('detail').innerHTML = `
+    <h3>Połączenie</h3>
+    <div class="kv">
+      <div class="k">Kanał</div><div>${escapeHtml(c.channel)}</div>
+      <div class="k">Numer dzwoniący</div><div>${escapeHtml(c.callerNum||'—')}</div>
+      <div class="k">Numer wybierany</div><div>${escapeHtml(c.calledNum||'—')}</div>
+      <div class="k">PBX / lokalizacja</div><div>${escapeHtml(c.pbx||'—')}</div>
+      <div class="k">Accountcode</div><div>${escapeHtml(c.accountcode||'—')}</div>
+      <div class="k">Plik nagrania</div><div>${escapeHtml(c.monitorFile||'—')}</div>
+      <div class="k">Konteksty</div><div>${escapeHtml([...new Set(c.contexts)].join(' → '))}</div>
+    </div>
+    ${statusReason}
+    <h3>SIP / Dialplan Flow</h3>
+    ${tabs}
+    ${bodyHtml}
+  `;
+}
+
+// --- Graphical SIP ladder diagram (SVG with arrows) ---
+function buildSipDiagram(c){
+  // Lanes: Caller -> Incoming trunk -> Dialplan/PBX -> Destination
+  const lanes = [
+    {key:'caller', label: c.callerNum ? ('Dzwoniący\n'+c.callerNum) : 'Dzwoniący'},
+    {key:'trunk',  label: 'Trunk wejściowy\n' + (c.channel.split('-').slice(0,3).join('-'))},
+    {key:'pbx',    label: 'PBX / Dialplan\n' + (c.pbx || '—')},
+    {key:'dest',   label: 'Cel\n' + (c.calledNum || (c.calleeChannel||'—'))},
+  ];
+
+  // Build message list from events, mapped to (from,to,label,kind)
+  const msgs = [];
+  msgs.push({from:'caller', to:'trunk', label:'INVITE ' + (c.calledNum||''), kind:'normal'});
+
+  // condense context chain into one or two Goto messages
+  const uniqCtx = [...new Set(c.contexts)];
+  if(uniqCtx.length){
+    msgs.push({from:'trunk', to:'pbx', label:'Routing: ' + uniqCtx.slice(0, 4).join(' → ') + (uniqCtx.length>4?' …':''), kind:'normal'});
+  }
+
+  c.reasons.forEach(r=>{
+    if(r.level==='warn'){
+      msgs.push({from:'pbx', to:'pbx', label:'⚠ ' + r.text, kind:'warn', self:true});
+    }
+  });
+
+  const hasDial = c.events.some(e=>e.type==='dial' || (e.type==='exec' && e.app==='Dial'));
+  if(hasDial){
+    msgs.push({from:'pbx', to:'dest', label:'Dial → ' + (c.calleeChannel || c.calledNum || ''), kind:'normal'});
+  }
+
+  if(c.status==='answered'){
+    msgs.push({from:'dest', to:'pbx', label:'200 OK', kind:'ok'});
+    msgs.push({from:'pbx', to:'trunk', label:'ACK / Połączono (bridge)', kind:'ok'});
+    msgs.push({from:'trunk', to:'caller', label:'Rozmowa w toku', kind:'ok'});
+  } else if(c.status==='failed'){
+    const r = c.reasons.find(r=>r.level==='err');
+    msgs.push({from:'dest', to:'pbx', label: r ? ('⛔ ' + r.text) : 'Błąd / brak odpowiedzi', kind:'err'});
+    msgs.push({from:'pbx', to:'trunk', label:'Rozłączenie', kind:'err'});
+  } else if(hasDial){
+    msgs.push({from:'pbx', to:'dest', label:'(oczekiwanie na odpowiedź…)', kind:'warn', self:false});
+  }
+
+  return renderLadderSvg(lanes, msgs);
+}
+
+function renderLadderSvg(lanes, msgs){
+  const laneW = 200;
+  const padX = 70;
+  const topY = 50;
+  const rowH = 48;
+  const width = padX*2 + laneW*(lanes.length-1) + 40;
+  const laneX = lanes.map((l,i)=> padX + i*laneW);
+  const height = topY + 30 + msgs.length*rowH + 30;
+
+  let svg = `<svg viewBox="0 0 ${width} ${height}" width="100%" style="min-width:${Math.max(width,560)}px" xmlns="http://www.w3.org/2000/svg">`;
+  svg += `<defs>
+    <marker id="arrowOk" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="#7ee787"/></marker>
+    <marker id="arrowErr" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="#f85149"/></marker>
+    <marker id="arrowWarn" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="#d29922"/></marker>
+    <marker id="arrowN" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L8,3 L0,6 Z" fill="#58a6ff"/></marker>
+  </defs>`;
+
+  // lifelines
+  lanes.forEach((l,i)=>{
+    const x = laneX[i];
+    const labelLines = l.label.split('\n');
+    svg += `<line x1="${x}" y1="${topY}" x2="${x}" y2="${height-20}" stroke="#2b3340" stroke-width="2"/>`;
+    svg += `<rect x="${x-65}" y="10" width="130" height="${labelLines.length>1?34:22}" rx="6" fill="#21262d" stroke="#2b3340"/>`;
+    labelLines.forEach((t,li)=>{
+      svg += `<text x="${x}" y="${labelLines.length>1 ? (24+li*14) : 24}" text-anchor="middle" class="laneLabel" font-weight="${li===0?'700':'400'}" fill="${li===0?'#e6edf3':'#8b949e'}">${escapeXml(t)}</text>`;
+    });
+  });
+
+  let y = topY + 28;
+  msgs.forEach(m=>{
+    const colorClass = m.kind==='ok'?'ok':m.kind==='err'?'err':m.kind==='warn'?'warn':'';
+    const marker = m.kind==='ok'?'arrowOk':m.kind==='err'?'arrowErr':m.kind==='warn'?'arrowWarn':'arrowN';
+    const stroke = m.kind==='ok'?'#7ee787':m.kind==='err'?'#f85149':m.kind==='warn'?'#d29922':'#58a6ff';
+
+    if(m.self){
+      const x = laneX[lanes.findIndex(l=>l.key===m.from)];
+      svg += `<path d="M${x},${y} C${x+70},${y-10} ${x+70},${y+18} ${x},${y+18}" fill="none" stroke="${stroke}" stroke-width="1.6" marker-end="url(#${marker})"/>`;
+      svg += `<text x="${x+8}" y="${y-6}" class="msgLabel ${colorClass}">${escapeXml(m.label)}</text>`;
+      y += rowH;
+      return;
+    }
+
+    const xi = laneX[lanes.findIndex(l=>l.key===m.from)];
+    const xj = laneX[lanes.findIndex(l=>l.key===m.to)];
+    const midx = (xi+xj)/2;
+    svg += `<line x1="${xi}" y1="${y}" x2="${xj}" y2="${y}" stroke="${stroke}" stroke-width="1.6" marker-end="url(#${marker})"/>`;
+    svg += `<text x="${midx}" y="${y-8}" text-anchor="middle" class="msgLabel ${colorClass}">${escapeXml(m.label)}</text>`;
+    y += rowH;
+  });
+
+  svg += `</svg>`;
+  return svg;
+}
+
+function escapeXml(s){
+  return escapeHtml(s);
+}
+
+function escapeHtml(s){
+  if(s===undefined||s===null) return '';
+  return String(s).replace(/[&<>"']/g, m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+const SAMPLE_LOG = `[2026-06-30 12:31:13] NOTICE[29280]: chan_sip.c:28964 handle_request_register: Registration from '"2027Wola" <sip:as-2027@12.2.2.2:5060>' failed for '3.3.3.3:20545' - Device does not match ACL
+    -- Executing [4822334455@Admin-TRUNK-Tmobile:1] GotoIf("SIP/Admin-TRUNK-Tmobile-000f1728", "1?krajowe") in new stack
+    -- Executing [4822334455@Admin-TRUNK-Tmobile:8] Set("SIP/Admin-TRUNK-Tmobile-000f1728", "CALLERID(all)="601076884" <500500500>") in new stack
+    -- Executing [4822334455@Admin-TRUNK-Tmobile:9] Set("SIP/Admin-TRUNK-Tmobile-000f1728", "CPA=500500500") in new stack
+    -- Executing [4822334455@Admin-TRUNK-Tmobile:10] Set("SIP/Admin-TRUNK-Tmobile-000f1728", "CPB=22334455") in new stack
+    -- Executing [2222334455@PRZYCHODNIA-TRUNK-Koncentrator:4] Set("SIP/Admin-TRUNK-Tmobile-000f1728", "PBX=JPRZYCHODNIA") in new stack
+    -- Executing [s@macro-dialout:22] Dial("SIP/Admin-TRUNK-Tmobile-000f1728", "SIP/22334455@PRZYCHODNIA-TRUNK-PBX,,jS(7200)") in new stack
+    -- Called SIP/223344551@PRZYCHODNIA-TRUNK-PBX
+    -- SIP/PRZYCHODNIA-TRUNK-PBX-000f1729 answered SIP/Admin-TRUNK-Tmobile-000f1728
+    -- Channel SIP/Admin-TRUNK-Tmobile-000f1728 joined 'simple_bridge' basic-bridge <56a32831-6cd4-4871-bc94-d43a97aa920a>
+[2026-06-30 12:31:54] NOTICE[15147]: chan_sip.c:17453 check_auth: Correct auth, but based on stale nonce received from '"771" <sip:Fundusz-771@2.2.2.2:5060>;tag=218692005'`;
+</script>
+</body>
+</html>
